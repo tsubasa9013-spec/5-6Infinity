@@ -427,7 +427,7 @@
                 const dx1 = curX - snapX[idx1];
                 const dy1 = curY - snapY[idx1];
 
-                if (period1 === 1040 && Math.abs(dx1) === 20 && Math.abs(dy1) === 20) {
+                if (period1 > 0 && period1 % 104 === 0 && Math.abs(dx1) === period1 / 52 && Math.abs(dy1) === period1 / 52) {
                     const idx2 = entry1.prevSlot;
                     if (
                         idx2 >= 0 &&
@@ -474,6 +474,9 @@
          * 白(0) -> 右折(時計回り)して黒(1)に反転、黒(1) -> 左折(反時計回り)して白(0)に反転
          */
         function stepAntOnce() {
+            if (!Number.isSafeInteger(steps + 1) || !Number.isSafeInteger(antX + 1) || !Number.isSafeInteger(antY + 1)) {
+                throw new RangeError('安全に扱える整数座標・ステップ数の上限を超えます');
+            }
             const cx = chunkCoord(antX), cy = chunkCoord(antY);
             const lx = localCoord(antX, cx), ly = localCoord(antY, cy);
             const idx = ly * CHUNK_SIZE + lx;
