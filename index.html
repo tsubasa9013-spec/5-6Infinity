@@ -141,7 +141,7 @@
         const CHUNK_SHIFT = 4;
 
         // シミュレーション状態変数
-        let chunks = new Map(); // key -> Uint8Array(256), 0=白, 1=黒
+        let chunks = new Map(); // xチャンク -> (yチャンク -> Uint8Array)。座標キーの衝突なし
         let antX = 0;
         let antY = 0;
         let antDir = 0; // 0: 北(上), 1: 東(右), 2: 南(下), 3: 西(左)
@@ -157,8 +157,8 @@
         let runUntilTarget = null;
 
         // 軌跡とハイウェイ検出用の軽量履歴（リングバッファでGC負荷を削減）
-        let trailX = new Int32Array(2048);
-        let trailY = new Int32Array(2048);
+        let trailX = new Float64Array(2048);
+        let trailY = new Float64Array(2048);
         let trailHead = 0;
         let trailCount = 0;
         const TRAIL_MASK = 2047;
@@ -167,10 +167,14 @@
         const SNAP_CAPACITY = 1024;
         const SNAP_MASK = SNAP_CAPACITY - 1;
         let snapSteps = new Float64Array(SNAP_CAPACITY);
-        let snapX = new Int32Array(SNAP_CAPACITY);
-        let snapY = new Int32Array(SNAP_CAPACITY);
+        let snapX = new Float64Array(SNAP_CAPACITY);
+        let snapY = new Float64Array(SNAP_CAPACITY);
         let snapDir = new Uint8Array(SNAP_CAPACITY);
         let snapHash = new Uint32Array(SNAP_CAPACITY);
+        // 32bitハッシュ衝突を排除するため、9x9盤面の81bit署名も保存
+        let snapPatternA = new Uint32Array(SNAP_CAPACITY);
+        let snapPatternB = new Uint32Array(SNAP_CAPACITY);
+        let snapPatternC = new Uint32Array(SNAP_CAPACITY);
         let snapHead = 0;
         let snapCount = 0;
 
@@ -183,7 +187,8 @@
         let lastCheckedStep = -1;
 
         // 直近チャンクのキャッシュ（同じチャンク連続アクセス時のMap検索を省略）
-        let lastChunkKey = null;
+        let lastChunkCx = NaN;
+        let lastChunkCy = NaN;
         let lastChunkData = null;
 
         // 中央基準 n×n グリッドの状態
@@ -236,11 +241,12 @@
             centerMaxCoord = centerCoordsList[centerCoordsList.length - 1];
         }
 
-        /**
-         * チャンク座標(cx, cy)から一意の数値キーを生成
-         */
-        function makeChunkKey(cx, cy) {
-            return (cx * 73856093) ^ (cy * 19349663);
+        // Number座標を32bit演算に落とさずチャンクへ分割する。
+        function chunkCoord(v) { return Math.floor(v / CHUNK_SIZE); }
+        function localCoord(v, c) { return v - c * CHUNK_SIZE; }
+        function getChunk(cx, cy) {
+            const column = chunks.get(cx);
+            return column ? column.get(cy) : undefined;
         }
 
         /**
@@ -279,30 +285,27 @@
          * チャンクを取得（なければ初期配置を反映して生成）
          */
         function getOrCreateChunk(cx, cy) {
-            const key = makeChunkKey(cx, cy);
-            if (key === lastChunkKey && lastChunkData) {
-                return lastChunkData;
-            }
-            let data = chunks.get(key);
+            if (cx === lastChunkCx && cy === lastChunkCy && lastChunkData) return lastChunkData;
+            let column = chunks.get(cx);
+            if (!column) { column = new Map(); chunks.set(cx, column); }
+            let data = column.get(cy);
             if (!data) {
                 data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
                 if (patternMode !== 'empty') {
-                    const baseX = cx << CHUNK_SHIFT;
-                    const baseY = cy << CHUNK_SHIFT;
+                    const baseX = cx * CHUNK_SIZE;
+                    const baseY = cy * CHUNK_SIZE;
                     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
                         const wy = baseY + ly;
-                        const rowOffset = ly << CHUNK_SHIFT;
+                        const rowOffset = ly * CHUNK_SIZE;
                         for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-                            const wx = baseX + lx;
-                            if (isInitialBlack(wx, wy)) {
-                                data[rowOffset + lx] = 1;
-                            }
+                            if (isInitialBlack(baseX + lx, wy)) data[rowOffset + lx] = 1;
                         }
                     }
                 }
-                chunks.set(key, data);
+                column.set(cy, data);
             }
-            lastChunkKey = key;
+            lastChunkCx = cx;
+            lastChunkCy = cy;
             lastChunkData = data;
             return data;
         }
@@ -322,38 +325,39 @@
         /**
          * アリ中心の局所盤面（9x9）の高速パターンハッシュを計算
          */
-        function computeLocalPatternHash() {
+        function computeLocalPatternSignature() {
             let hash = 2166136261 >>> 0;
+            let a = 0, b = 0, c = 0, bit = 0;
             for (let dy = -4; dy <= 4; dy++) {
-                const wy = antY + dy;
-                const cy = wy >> CHUNK_SHIFT;
-                const ly = wy & CHUNK_MASK;
-                const rowOffset = ly << CHUNK_SHIFT;
+                const wy = antY + dy, cy = chunkCoord(wy), ly = localCoord(wy, cy);
+                const rowOffset = ly * CHUNK_SIZE;
                 const baseHashRow = (dy + 5) * 199;
-                for (let dx = -4; dx <= 4; dx++) {
-                    const wx = antX + dx;
-                    const cx = wx >> CHUNK_SHIFT;
-                    const lx = wx & CHUNK_MASK;
+                for (let dx = -4; dx <= 4; dx++, bit++) {
+                    const wx = antX + dx, cx = chunkCoord(wx), lx = localCoord(wx, cx);
                     const val = getOrCreateChunk(cx, cy)[rowOffset + lx];
+                    if (val) { if (bit < 32) a |= (1 << bit); else if (bit < 64) b |= (1 << (bit - 32)); else c |= (1 << (bit - 64)); }
                     hash ^= (val ? 0x9e3779b9 : 0x85ebca6b) ^ ((dx + 5) * 73 + baseHashRow);
                     hash = Math.imul(hash, 16777619) >>> 0;
                 }
             }
-            return hash;
+            return { hash, a: a >>> 0, b: b >>> 0, c: c >>> 0 };
         }
 
         /**
          * スナップショットをリングバッファに追加（O(1)ルックアップ用マップも更新）
          */
-        function pushSnapshot(stepVal, xVal, yVal, dirVal, hashVal) {
+        function pushSnapshot(stepVal, xVal, yVal, dirVal, pattern) {
             const slot = snapHead;
             snapSteps[slot] = stepVal;
             snapX[slot] = xVal;
             snapY[slot] = yVal;
             snapDir[slot] = dirVal;
-            snapHash[slot] = hashVal;
+            snapHash[slot] = pattern.hash;
+            snapPatternA[slot] = pattern.a;
+            snapPatternB[slot] = pattern.b;
+            snapPatternC[slot] = pattern.c;
 
-            const lookupKey = ((hashVal >>> 0) * 4 + (dirVal & 3)) >>> 0;
+            const lookupKey = `${pattern.hash}:${dirVal & 3}`;
             const prevEntry = latestSnapIndexMap.get(lookupKey);
             if (latestSnapIndexMap.has(lookupKey)) {
                 latestSnapIndexMap.delete(lookupKey);
@@ -384,7 +388,8 @@
             if (steps === lastCheckedStep) return;
             lastCheckedStep = steps;
 
-            const currentHash = computeLocalPatternHash();
+            const currentPattern = computeLocalPatternSignature();
+            const currentHash = currentPattern.hash;
             const curStep = steps;
             const curX = antX;
             const curY = antY;
@@ -393,13 +398,16 @@
             let matchedHighway = false;
             let matchedLoop = false;
 
-            const lookupKey = ((currentHash >>> 0) * 4 + (curDir & 3)) >>> 0;
+            const lookupKey = `${currentHash}:${curDir & 3}`;
             const entry1 = latestSnapIndexMap.get(lookupKey);
 
             if (
                 entry1 &&
                 snapHash[entry1.slot] === currentHash &&
                 snapDir[entry1.slot] === curDir &&
+                snapPatternA[entry1.slot] === currentPattern.a &&
+                snapPatternB[entry1.slot] === currentPattern.b &&
+                snapPatternC[entry1.slot] === currentPattern.c &&
                 snapSteps[entry1.slot] === entry1.step
             ) {
                 const idx1 = entry1.slot;
@@ -407,12 +415,15 @@
                 const dx1 = curX - snapX[idx1];
                 const dy1 = curY - snapY[idx1];
 
-                if (period1 > 0 && (dx1 !== 0 || dy1 !== 0)) {
+                if (period1 === 1040 && Math.abs(dx1) === 20 && Math.abs(dy1) === 20) {
                     const idx2 = entry1.prevSlot;
                     if (
                         idx2 >= 0 &&
                         snapHash[idx2] === currentHash &&
                         snapDir[idx2] === curDir &&
+                        snapPatternA[idx2] === currentPattern.a &&
+                        snapPatternB[idx2] === currentPattern.b &&
+                        snapPatternC[idx2] === currentPattern.c &&
                         snapSteps[idx2] === entry1.prevStep
                     ) {
                         const period2 = snapSteps[idx1] - snapSteps[idx2];
@@ -443,7 +454,7 @@
                 updateStatusBadge();
             }
 
-            pushSnapshot(curStep, curX, curY, curDir, currentHash);
+            pushSnapshot(curStep, curX, curY, curDir, currentPattern);
         }
 
         /**
@@ -451,11 +462,9 @@
          * 白(0) -> 右折(時計回り)して黒(1)に反転、黒(1) -> 左折(反時計回り)して白(0)に反転
          */
         function stepAntOnce() {
-            const cx = antX >> CHUNK_SHIFT;
-            const cy = antY >> CHUNK_SHIFT;
-            const lx = antX & CHUNK_MASK;
-            const ly = antY & CHUNK_MASK;
-            const idx = (ly << CHUNK_SHIFT) + lx;
+            const cx = chunkCoord(antX), cy = chunkCoord(antY);
+            const lx = localCoord(antX, cx), ly = localCoord(antY, cy);
+            const idx = ly * CHUNK_SIZE + lx;
 
             const chunk = getOrCreateChunk(cx, cy);
             const currentCell = chunk[idx];
@@ -488,22 +497,25 @@
             let curDir = antDir;
             let curSteps = steps;
 
-            let curCx = curX >> CHUNK_SHIFT;
-            let curCy = curY >> CHUNK_SHIFT;
+            if (!Number.isSafeInteger(steps + count) || !Number.isSafeInteger(curX + count) || !Number.isSafeInteger(curY + count)) {
+                throw new RangeError('安全に扱える整数座標・ステップ数の上限を超えます');
+            }
+            let curCx = chunkCoord(curX);
+            let curCy = chunkCoord(curY);
             let curChunk = getOrCreateChunk(curCx, curCy);
 
             for (let i = 0; i < count; i++) {
-                const cx = curX >> CHUNK_SHIFT;
-                const cy = curY >> CHUNK_SHIFT;
+                const cx = chunkCoord(curX);
+                const cy = chunkCoord(curY);
                 if (cx !== curCx || cy !== curCy) {
                     curCx = cx;
                     curCy = cy;
                     curChunk = getOrCreateChunk(cx, cy);
                 }
 
-                const lx = curX & CHUNK_MASK;
-                const ly = curY & CHUNK_MASK;
-                const idx = (ly << CHUNK_SHIFT) + lx;
+                const lx = localCoord(curX, cx);
+                const ly = localCoord(curY, cy);
+                const idx = ly * CHUNK_SIZE + lx;
                 const currentCell = curChunk[idx];
 
                 if (currentCell === 0) {
@@ -522,7 +534,7 @@
                     pushTrail(curX, curY);
                 }
 
-                if (stride === 1 || (curSteps & (stride - 1)) === 0) {
+                if (stride === 1 || curSteps % stride === 0) {
                     antX = curX;
                     antY = curY;
                     antDir = curDir;
@@ -551,7 +563,8 @@
             const startTime = performance.now();
             let totalDone = 0;
             const chunkUnit = maxStepsAllowed >= 2000000 ? 1000000 : (maxStepsAllowed >= 250000 ? 250000 : Math.min(maxStepsAllowed, 50000));
-            const stride = maxStepsAllowed >= 250000 ? 16 : 8;
+            // 1040 = 10 × 104。高速実行中の検査頻度を大幅に下げつつ、標準Highway周期と位相を合わせる。
+            const stride = maxStepsAllowed >= 250000 ? 1040 : 8;
 
             while (totalDone < maxStepsAllowed) {
                 const stepBatch = Math.min(chunkUnit, maxStepsAllowed - totalDone);
@@ -573,7 +586,7 @@
             if (behaviorState === 'HIGHWAY') {
                 statusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
                 const detectedText = highwayDetectedStep !== null ? `（出現: ${highwayDetectedStep.toLocaleString()}歩目）` : '';
-                statusBadge.textContent = `🚀 ハイウェイ発生${detectedText}`;
+                statusBadge.textContent = `🚀 Highway候補（局所一致）${detectedText}`;
             } else if (behaviorState === 'LOOP') {
                 statusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40';
                 statusBadge.textContent = '🔁 閉じたループ検出';
@@ -592,7 +605,7 @@
             posCounter.textContent = `(${antX.toLocaleString()}, ${antY.toLocaleString()})`;
             dirCounter.textContent = DIR_NAMES[antDir];
 
-            const firstHwText = highwayDetectedStep !== null ? ` | 初回HW: ${highwayDetectedStep.toLocaleString()}歩目` : '';
+            const firstHwText = highwayDetectedStep !== null ? ` | Highway候補: ${highwayDetectedStep.toLocaleString()}歩目` : '';
 
             if (runUntilTarget !== null) {
                 infoBanner.textContent = `1億ステップ走破中... (${steps.toLocaleString()} / ${runUntilTarget.toLocaleString()})${firstHwText}`;
@@ -624,7 +637,8 @@
                 syncCenterGridN();
                 chunks.clear();
                 latestSnapIndexMap.clear();
-                lastChunkKey = null;
+                lastChunkCx = NaN;
+                lastChunkCy = NaN;
                 lastChunkData = null;
                 antX = 0;
                 antY = 0;
@@ -729,10 +743,10 @@
             }
 
             // 現在の黒マス状態（チャンク内）を描画
-            const minCx = minX >> CHUNK_SHIFT;
-            const maxCx = maxX >> CHUNK_SHIFT;
-            const minCy = minY >> CHUNK_SHIFT;
-            const maxCy = maxY >> CHUNK_SHIFT;
+            const minCx = chunkCoord(minX);
+            const maxCx = chunkCoord(maxX);
+            const minCy = chunkCoord(minY);
+            const maxCy = chunkCoord(maxY);
 
             ctx.fillStyle = '#1e293b';
             const gap = cellSize > 5 ? 0.6 : 0;
@@ -743,10 +757,10 @@
 
             for (let cy = minCy; cy <= maxCy; cy++) {
                 for (let cx = minCx; cx <= maxCx; cx++) {
-                    const data = chunks.get(makeChunkKey(cx, cy));
+                    const data = getChunk(cx, cy);
                     if (!data) continue;
-                    const baseX = cx << CHUNK_SHIFT;
-                    const baseY = cy << CHUNK_SHIFT;
+                    const baseX = cx * CHUNK_SIZE;
+                    const baseY = cy * CHUNK_SIZE;
 
                     // ズームアウト時はチャンク単位でまとめて描画して超高速化
                     if (cellSize < 1.8) {
@@ -760,7 +774,7 @@
                         const wy = baseY + ly;
                         if (wy < minY || wy > maxY) continue;
                         const screenY = centerY + (wy - cameraY) * cellSize;
-                        const rowOffset = ly << CHUNK_SHIFT;
+                        const rowOffset = ly * CHUNK_SIZE;
 
                         for (let lx = 0; lx < CHUNK_SIZE; lx += stepLx) {
                             if (data[rowOffset + lx] === 1) {
