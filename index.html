@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ラングトンのアリ (5,6,5,6 グリッドシミュレーター)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #090d16;
+            color: #f1f5f9;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex flex-col select-none bg-slate-950 text-slate-100">
+    <!-- 上部ステータスバー -->
+    <header class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-900/95 border-b border-slate-800 z-10">
+        <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">
+                Langton's Ant <span class="text-orange-400">5,6,5,6</span>
+            </h1>
+            <span id="statusBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                🌀 カオス探索中（未発生）
+            </span>
+        </div>
+        <div class="flex items-center gap-3 text-xs text-slate-300 font-mono">
+            <span>Steps: <strong id="stepCounter" class="text-white">0</strong></span>
+            <span>Pos: <strong id="posCounter" class="text-amber-300">(0, 0)</strong></span>
+            <span>Dir: <strong id="dirCounter" class="text-sky-300">北 (N)</strong></span>
+        </div>
+    </header>
+
+    <!-- コントロールバー -->
+    <section class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-900/70 border-b border-slate-800/80 text-xs z-10">
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            <button id="btnToggle" class="px-3 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white transition">
+                ▶ スタート
+            </button>
+            <button id="btnStep1" class="px-2.5 py-1.5 rounded-lg font-medium bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 border border-slate-700 transition">
+                +1歩
+            </button>
+            <button id="btnJump1M" class="px-2.5 py-1.5 rounded-lg font-medium bg-indigo-600/80 hover:bg-indigo-500 active:scale-95 text-white transition">
+                ⚡ +100万
+            </button>
+            <button id="btnJump10M" class="px-2.5 py-1.5 rounded-lg font-medium bg-indigo-700/80 hover:bg-indigo-600 active:scale-95 text-white transition">
+                🚀 +1000万
+            </button>
+            <button id="btnRun100M" class="px-2.5 py-1.5 rounded-lg font-semibold bg-amber-600/90 hover:bg-amber-500 active:scale-95 text-white transition">
+                🏃 1億まで走破
+            </button>
+            <button id="btnJump1B" class="px-2.5 py-1.5 rounded-lg font-semibold bg-purple-600/90 hover:bg-purple-500 active:scale-95 text-white transition">
+                🌌 +10億
+            </button>
+            <button id="btnReset" class="px-2.5 py-1.5 rounded-lg font-medium bg-rose-600/80 hover:bg-rose-500 active:scale-95 text-white transition">
+                ↺ リセット
+            </button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <label class="flex items-center gap-1.5 text-slate-300">
+                <span>配置:</span>
+                <select id="patternSelect" class="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-slate-100 focus:outline-none focus:border-indigo-400">
+                    <option value="center_nxn" selected>中央基準 n×n (5,6,5,6)</option>
+                    <option value="periodic_5656">無限周期 5,6,5,6</option>
+                    <option value="finite_3x3">有限 3×3 (0..16)</option>
+                    <option value="finite_5x5">有限 5×5 (0..27)</option>
+                    <option value="empty">通常（真っ白）</option>
+                </select>
+            </label>
+
+            <label id="centerNWrapper" class="flex items-center gap-1 text-slate-300">
+                <span>n=</span>
+                <input id="centerNInput" type="number" min="1" max="5000" value="5" class="w-20 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-white font-mono focus:outline-none focus:border-amber-400">
+            </label>
+
+            <label class="flex items-center gap-1 text-slate-300">
+                <span>速度:</span>
+                <input id="speedRange" type="range" min="1" max="100" value="45" class="w-20 sm:w-24 accent-indigo-500">
+                <span id="speedLabel" class="font-mono w-12 text-right text-slate-200">500/f</span>
+            </label>
+
+            <button id="btnFollow" class="px-2.5 py-1.5 rounded-lg font-medium bg-sky-600 hover:bg-sky-500 text-white transition">
+                🎯 アリ追従: ON
+            </button>
+        </div>
+    </section>
+
+    <!-- メインキャンバス領域 -->
+    <main class="relative flex-1 w-full h-full overflow-hidden">
+        <canvas id="simCanvas"></canvas>
+        <div class="pointer-events-none absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <div class="bg-slate-900/80 backdrop-blur px-2.5 py-1 rounded-lg border border-slate-800">
+                ドラッグで移動・ホイール/ピンチでズーム | オレンジ三角＝アリ（初期：北向き） | 赤線＝直近軌跡
+            </div>
+            <div id="infoBanner" class="bg-slate-900/80 backdrop-blur px-2.5 py-1 rounded-lg border border-slate-800 text-slate-300">
+                待機中
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // キャンバスとUI要素の取得
+        const canvas = document.getElementById('simCanvas');
+        const ctx = canvas.getContext('2d', { alpha: false });
+
+        const statusBadge = document.getElementById('statusBadge');
+        const stepCounter = document.getElementById('stepCounter');
+        const posCounter = document.getElementById('posCounter');
+        const dirCounter = document.getElementById('dirCounter');
+        const infoBanner = document.getElementById('infoBanner');
+
+        const btnToggle = document.getElementById('btnToggle');
+        const btnStep1 = document.getElementById('btnStep1');
+        const btnJump1M = document.getElementById('btnJump1M');
+        const btnJump10M = document.getElementById('btnJump10M');
+        const btnRun100M = document.getElementById('btnRun100M');
+        const btnJump1B = document.getElementById('btnJump1B');
+        const btnReset = document.getElementById('btnReset');
+
+        const patternSelect = document.getElementById('patternSelect');
+        const centerNWrapper = document.getElementById('centerNWrapper');
+        const centerNInput = document.getElementById('centerNInput');
+        const speedRange = document.getElementById('speedRange');
+        const speedLabel = document.getElementById('speedLabel');
+        const btnFollow = document.getElementById('btnFollow');
+
+        // チャンク設定（高速化のため16x16タイルで管理）
+        const CHUNK_SIZE = 16;
+        const CHUNK_MASK = CHUNK_SIZE - 1;
+        const CHUNK_SHIFT = 4;
+
+        // シミュレーション状態変数
+        let chunks = new Map(); // key -> Uint8Array(256), 0=白, 1=黒
+        let antX = 0;
+        let antY = 0;
+        let antDir = 0; // 0: 北(上), 1: 東(右), 2: 南(下), 3: 西(左)
+        let steps = 0;
+
+        let isRunning = false;
+        let followAnt = true;
+        let patternMode = 'center_nxn';
+        let stepsPerFrame = 500;
+
+        // バッチワープ / 1億走破の予約残りステップ数
+        let queuedSteps = 0;
+        let runUntilTarget = null;
+
+        // 軌跡とハイウェイ検出用の軽量履歴（リングバッファでGC負荷を削減）
+        let trailX = new Int32Array(2048);
+        let trailY = new Int32Array(2048);
+        let trailHead = 0;
+        let trailCount = 0;
+        const TRAIL_MASK = 2047;
+
+        // ハイウェイ発生検知用のリングバッファ（GC負荷を抑えつつ直近履歴を保持）
+        const SNAP_CAPACITY = 1024;
+        const SNAP_MASK = SNAP_CAPACITY - 1;
+        let snapSteps = new Float64Array(SNAP_CAPACITY);
+        let snapX = new Int32Array(SNAP_CAPACITY);
+        let snapY = new Int32Array(SNAP_CAPACITY);
+        let snapDir = new Uint8Array(SNAP_CAPACITY);
+        let snapHash = new Uint32Array(SNAP_CAPACITY);
+        let snapHead = 0;
+        let snapCount = 0;
+
+        // 同一 (hash, dir) の直近スナップショット位置を O(1) で引くインデックス（肥大化防止のため上限を設ける）
+        let latestSnapIndexMap = new Map();
+        const SNAP_INDEX_MAP_MAX = 4096;
+
+        let behaviorState = 'CHAOS'; // 'CHAOS' | 'LOOP' | 'HIGHWAY'
+        let highwayDetectedStep = null;
+        let lastCheckedStep = -1;
+
+        // 直近チャンクのキャッシュ（同じチャンク連続アクセス時のMap検索を省略）
+        let lastChunkKey = null;
+        let lastChunkData = null;
+
+        // 中央基準 n×n グリッドの状態
+        let centerGridN = 5;
+        let centerCoordsList = [0];
+        let centerCoordSet = new Set([0]);
+        let centerMinCoord = 0;
+        let centerMaxCoord = 0;
+
+        // カメラ・ズーム・パン操作用の状態変数（50x50程度が視認しやすいスケールに調整）
+        let cameraX = 0;
+        let cameraY = 0;
+        let cellSize = 12;
+        const MIN_CELL_SIZE = 1.2;
+        const MAX_CELL_SIZE = 80;
+        let isDragging = false;
+        let dragStartX = 0;
+        let dragStartY = 0;
+        let dragStartCamX = 0;
+        let dragStartCamY = 0;
+        let lastPinchDist = null;
+
+        // 方向ベクトル（0:北, 1:東, 2:南, 3:西）
+        const DX = [0, 1, 0, -1];
+        const DY = [-1, 0, 1, 0];
+        const DIR_NAMES = ['北 (N)', '東 (E)', '南 (S)', '西 (W)'];
+
+        /**
+         * 中央基準 n×n の座標配列を同期（5,6,5,6 間隔）
+         */
+        function syncCenterGridN() {
+            const rawVal = parseInt(centerNInput.value, 10);
+            const n = Number.isFinite(rawVal) ? Math.max(1, Math.min(5000, rawVal)) : 5;
+            centerGridN = n;
+            centerNInput.value = String(n);
+
+            const offsets = [0];
+            let pos = 0;
+            const seq = [5, 6];
+            for (let i = 1; i < n; i++) {
+                pos += seq[(i - 1) & 1];
+                offsets.push(pos);
+            }
+
+            // 中心（中央要素）が (0, 0) に来るようシフト
+            const midOffset = offsets[Math.floor((n - 1) / 2)];
+            centerCoordsList = offsets.map((v) => v - midOffset);
+            centerCoordSet = new Set(centerCoordsList);
+            centerMinCoord = centerCoordsList[0];
+            centerMaxCoord = centerCoordsList[centerCoordsList.length - 1];
+        }
+
+        /**
+         * チャンク座標(cx, cy)から一意の数値キーを生成
+         */
+        function makeChunkKey(cx, cy) {
+            return (cx * 73856093) ^ (cy * 19349663);
+        }
+
+        /**
+         * 初期配置の黒マス判定
+         */
+        function isInitialBlack(wx, wy) {
+            if (patternMode === 'empty') return false;
+            if (patternMode === 'center_nxn') {
+                if (wx < centerMinCoord || wx > centerMaxCoord || wy < centerMinCoord || wy > centerMaxCoord) {
+                    return false;
+                }
+                return centerCoordSet.has(wx) && centerCoordSet.has(wy);
+            }
+            if (patternMode === 'finite_3x3' || patternMode === 'finite_5x5') {
+                const maxBound = patternMode === 'finite_3x3' ? 16 : 27;
+                if (wx < 0 || wx > maxBound || wy < 0 || wy > maxBound) return false;
+                const coords = [];
+                let p = 0;
+                const seq = [5, 6];
+                for (let i = 0; p <= maxBound; i++) {
+                    coords.push(p);
+                    p += seq[i & 1];
+                }
+                return coords.includes(wx) && coords.includes(wy);
+            }
+            if (patternMode === 'periodic_5656') {
+                // 周期11（5+6）の格子点に黒マスを配置
+                const mx = ((wx % 11) + 11) % 11;
+                const my = ((wy % 11) + 11) % 11;
+                return (mx === 0 || mx === 5) && (my === 0 || my === 5);
+            }
+            return false;
+        }
+
+        /**
+         * チャンクを取得（なければ初期配置を反映して生成）
+         */
+        function getOrCreateChunk(cx, cy) {
+            const key = makeChunkKey(cx, cy);
+            if (key === lastChunkKey && lastChunkData) {
+                return lastChunkData;
+            }
+            let data = chunks.get(key);
+            if (!data) {
+                data = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
+                if (patternMode !== 'empty') {
+                    const baseX = cx << CHUNK_SHIFT;
+                    const baseY = cy << CHUNK_SHIFT;
+                    for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+                        const wy = baseY + ly;
+                        const rowOffset = ly << CHUNK_SHIFT;
+                        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+                            const wx = baseX + lx;
+                            if (isInitialBlack(wx, wy)) {
+                                data[rowOffset + lx] = 1;
+                            }
+                        }
+                    }
+                }
+                chunks.set(key, data);
+            }
+            lastChunkKey = key;
+            lastChunkData = data;
+            return data;
+        }
+
+        /**
+         * アリの移動軌跡をリングバッファに記録
+         */
+        function pushTrail(x, y) {
+            trailX[trailHead] = x;
+            trailY[trailHead] = y;
+            trailHead = (trailHead + 1) & TRAIL_MASK;
+            if (trailCount < 2048) {
+                trailCount++;
+            }
+        }
+
+        /**
+         * アリ中心の局所盤面（9x9）の高速パターンハッシュを計算
+         */
+        function computeLocalPatternHash() {
+            let hash = 2166136261 >>> 0;
+            for (let dy = -4; dy <= 4; dy++) {
+                const wy = antY + dy;
+                const cy = wy >> CHUNK_SHIFT;
+                const ly = wy & CHUNK_MASK;
+                const rowOffset = ly << CHUNK_SHIFT;
+                const baseHashRow = (dy + 5) * 199;
+                for (let dx = -4; dx <= 4; dx++) {
+                    const wx = antX + dx;
+                    const cx = wx >> CHUNK_SHIFT;
+                    const lx = wx & CHUNK_MASK;
+                    const val = getOrCreateChunk(cx, cy)[rowOffset + lx];
+                    hash ^= (val ? 0x9e3779b9 : 0x85ebca6b) ^ ((dx + 5) * 73 + baseHashRow);
+                    hash = Math.imul(hash, 16777619) >>> 0;
+                }
+            }
+            return hash;
+        }
+
+        /**
+         * スナップショットをリングバッファに追加（O(1)ルックアップ用マップも更新）
+         */
+        function pushSnapshot(stepVal, xVal, yVal, dirVal, hashVal) {
+            const slot = snapHead;
+            snapSteps[slot] = stepVal;
+            snapX[slot] = xVal;
+            snapY[slot] = yVal;
+            snapDir[slot] = dirVal;
+            snapHash[slot] = hashVal;
+
+            const lookupKey = ((hashVal >>> 0) * 4 + (dirVal & 3)) >>> 0;
+            const prevEntry = latestSnapIndexMap.get(lookupKey);
+            if (latestSnapIndexMap.has(lookupKey)) {
+                latestSnapIndexMap.delete(lookupKey);
+            }
+            latestSnapIndexMap.set(lookupKey, {
+                slot,
+                step: stepVal,
+                prevSlot: prevEntry ? prevEntry.slot : -1,
+                prevStep: prevEntry ? prevEntry.step : -1
+            });
+
+            // Mapサイズ上限を超えたら最も古いキーを削除してメモリ上限を厳守
+            while (latestSnapIndexMap.size > SNAP_INDEX_MAP_MAX) {
+                const oldestKey = latestSnapIndexMap.keys().next().value;
+                latestSnapIndexMap.delete(oldestKey);
+            }
+
+            snapHead = (snapHead + 1) & SNAP_MASK;
+            if (snapCount < SNAP_CAPACITY) {
+                snapCount++;
+            }
+        }
+
+        /**
+         * ハイウェイ発生だけを軽量かつ本格的に判定する（O(1)ルックアップ）
+         */
+        function recordAndCheckBehavior() {
+            if (steps === lastCheckedStep) return;
+            lastCheckedStep = steps;
+
+            const currentHash = computeLocalPatternHash();
+            const curStep = steps;
+            const curX = antX;
+            const curY = antY;
+            const curDir = antDir;
+
+            let matchedHighway = false;
+            let matchedLoop = false;
+
+            const lookupKey = ((currentHash >>> 0) * 4 + (curDir & 3)) >>> 0;
+            const entry1 = latestSnapIndexMap.get(lookupKey);
+
+            if (
+                entry1 &&
+                snapHash[entry1.slot] === currentHash &&
+                snapDir[entry1.slot] === curDir &&
+                snapSteps[entry1.slot] === entry1.step
+            ) {
+                const idx1 = entry1.slot;
+                const period1 = curStep - snapSteps[idx1];
+                const dx1 = curX - snapX[idx1];
+                const dy1 = curY - snapY[idx1];
+
+                if (period1 > 0 && (dx1 !== 0 || dy1 !== 0)) {
+                    const idx2 = entry1.prevSlot;
+                    if (
+                        idx2 >= 0 &&
+                        snapHash[idx2] === currentHash &&
+                        snapDir[idx2] === curDir &&
+                        snapSteps[idx2] === entry1.prevStep
+                    ) {
+                        const period2 = snapSteps[idx1] - snapSteps[idx2];
+                        const dx2 = snapX[idx1] - snapX[idx2];
+                        const dy2 = snapY[idx1] - snapY[idx2];
+                        if (period2 === period1 && dx2 === dx1 && dy2 === dy1) {
+                            matchedHighway = true;
+                        }
+                    }
+                } else if (period1 > 0 && dx1 === 0 && dy1 === 0) {
+                    matchedLoop = true;
+                }
+            }
+
+            const prevState = behaviorState;
+            if (matchedHighway) {
+                behaviorState = 'HIGHWAY';
+                if (highwayDetectedStep === null) {
+                    highwayDetectedStep = curStep;
+                }
+            } else if (matchedLoop) {
+                behaviorState = 'LOOP';
+            } else if (behaviorState === 'HIGHWAY') {
+                behaviorState = 'CHAOS';
+            }
+
+            if (prevState !== behaviorState || (matchedHighway && highwayDetectedStep === curStep)) {
+                updateStatusBadge();
+            }
+
+            pushSnapshot(curStep, curX, curY, curDir, currentHash);
+        }
+
+        /**
+         * ラングトンのアリのルールで1ステップ進める
+         * 白(0) -> 右折(時計回り)して黒(1)に反転、黒(1) -> 左折(反時計回り)して白(0)に反転
+         */
+        function stepAntOnce() {
+            const cx = antX >> CHUNK_SHIFT;
+            const cy = antY >> CHUNK_SHIFT;
+            const lx = antX & CHUNK_MASK;
+            const ly = antY & CHUNK_MASK;
+            const idx = (ly << CHUNK_SHIFT) + lx;
+
+            const chunk = getOrCreateChunk(cx, cy);
+            const currentCell = chunk[idx];
+
+            if (currentCell === 0) {
+                chunk[idx] = 1;
+                antDir = (antDir + 1) & 3;
+            } else {
+                chunk[idx] = 0;
+                antDir = (antDir + 3) & 3;
+            }
+
+            antX += DX[antDir];
+            antY += DY[antDir];
+            steps++;
+        }
+
+        /**
+         * 指定ステップ数を高速実行
+         */
+        function advanceSteps(count, trackTrail = true, checkStride = 8) {
+            if (count <= 0) return;
+
+            const stride = Math.max(1, checkStride | 0);
+            const isLargeBatch = count >= 50000;
+            const trailMask = isLargeBatch ? 255 : 15;
+
+            let curX = antX;
+            let curY = antY;
+            let curDir = antDir;
+            let curSteps = steps;
+
+            let curCx = curX >> CHUNK_SHIFT;
+            let curCy = curY >> CHUNK_SHIFT;
+            let curChunk = getOrCreateChunk(curCx, curCy);
+
+            for (let i = 0; i < count; i++) {
+                const cx = curX >> CHUNK_SHIFT;
+                const cy = curY >> CHUNK_SHIFT;
+                if (cx !== curCx || cy !== curCy) {
+                    curCx = cx;
+                    curCy = cy;
+                    curChunk = getOrCreateChunk(cx, cy);
+                }
+
+                const lx = curX & CHUNK_MASK;
+                const ly = curY & CHUNK_MASK;
+                const idx = (ly << CHUNK_SHIFT) + lx;
+                const currentCell = curChunk[idx];
+
+                if (currentCell === 0) {
+                    curChunk[idx] = 1;
+                    curDir = (curDir + 1) & 3;
+                } else {
+                    curChunk[idx] = 0;
+                    curDir = (curDir + 3) & 3;
+                }
+
+                curX += DX[curDir];
+                curY += DY[curDir];
+                curSteps++;
+
+                if (trackTrail && (curSteps & trailMask) === 0) {
+                    pushTrail(curX, curY);
+                }
+
+                if (stride === 1 || (curSteps & (stride - 1)) === 0) {
+                    antX = curX;
+                    antY = curY;
+                    antDir = curDir;
+                    steps = curSteps;
+                    recordAndCheckBehavior();
+                }
+            }
+
+            antX = curX;
+            antY = curY;
+            antDir = curDir;
+            steps = curSteps;
+
+            if (followAnt) {
+                cameraX = antX;
+                cameraY = antY;
+            }
+        }
+
+        /**
+         * 1フレームの制限時間（ms）内に収まるようにステップ数を自動調整しながら進める
+         */
+        function runTimeSlicedSteps(maxStepsAllowed, timeBudgetMs = 14) {
+            if (maxStepsAllowed <= 0) return 0;
+
+            const startTime = performance.now();
+            let totalDone = 0;
+            const chunkUnit = maxStepsAllowed >= 2000000 ? 1000000 : (maxStepsAllowed >= 250000 ? 250000 : Math.min(maxStepsAllowed, 50000));
+            const stride = maxStepsAllowed >= 250000 ? 16 : 8;
+
+            while (totalDone < maxStepsAllowed) {
+                const stepBatch = Math.min(chunkUnit, maxStepsAllowed - totalDone);
+                advanceSteps(stepBatch, true, stride);
+                totalDone += stepBatch;
+
+                if (performance.now() - startTime >= timeBudgetMs) {
+                    break;
+                }
+            }
+
+            return totalDone;
+        }
+
+        /**
+         * 状態バッジの表示を更新（発生有無と初回出現歩数のみ表示）
+         */
+        function updateStatusBadge() {
+            if (behaviorState === 'HIGHWAY') {
+                statusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+                const detectedText = highwayDetectedStep !== null ? `（出現: ${highwayDetectedStep.toLocaleString()}歩目）` : '';
+                statusBadge.textContent = `🚀 ハイウェイ発生${detectedText}`;
+            } else if (behaviorState === 'LOOP') {
+                statusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40';
+                statusBadge.textContent = '🔁 閉じたループ検出';
+            } else {
+                const prevText = highwayDetectedStep !== null ? `（前回出現: ${highwayDetectedStep.toLocaleString()}歩目）` : '（未発生）';
+                statusBadge.className = 'text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30';
+                statusBadge.textContent = `🌀 カオス探索中${prevText}`;
+            }
+        }
+
+        /**
+         * UIカウンターを更新
+         */
+        function updateUI() {
+            stepCounter.textContent = steps.toLocaleString();
+            posCounter.textContent = `(${antX.toLocaleString()}, ${antY.toLocaleString()})`;
+            dirCounter.textContent = DIR_NAMES[antDir];
+
+            const firstHwText = highwayDetectedStep !== null ? ` | 初回HW: ${highwayDetectedStep.toLocaleString()}歩目` : '';
+
+            if (runUntilTarget !== null) {
+                infoBanner.textContent = `1億ステップ走破中... (${steps.toLocaleString()} / ${runUntilTarget.toLocaleString()})${firstHwText}`;
+            } else if (queuedSteps > 0) {
+                infoBanner.textContent = `高速ステップ処理中... 残り ${queuedSteps.toLocaleString()} 歩${firstHwText}`;
+            } else if (isRunning) {
+                infoBanner.textContent = `実行中（${stepsPerFrame.toLocaleString()} 歩/フレーム）${firstHwText}`;
+            } else {
+                infoBanner.textContent = `一時停止中${firstHwText}`;
+            }
+        }
+
+        /**
+         * 50x50前後の領域が見やすい初期スケールを計算
+         */
+        function computeComfortableCellSize() {
+            const width = canvas.clientWidth || 800;
+            const height = canvas.clientHeight || 600;
+            const minDim = Math.max(240, Math.min(width, height));
+            // 約50マスが画面内にしっかり収まるサイズにクランプ
+            return Math.max(MIN_CELL_SIZE, Math.min(18, minDim / 52));
+        }
+
+        /**
+         * シミュレーションを初期状態にリセット
+         */
+        function resetSimulation() {
+            try {
+                syncCenterGridN();
+                chunks.clear();
+                latestSnapIndexMap.clear();
+                lastChunkKey = null;
+                lastChunkData = null;
+                antX = 0;
+                antY = 0;
+                antDir = 0;
+                steps = 0;
+                queuedSteps = 0;
+                runUntilTarget = null;
+                trailHead = 0;
+                trailCount = 0;
+                pushTrail(0, 0);
+
+                snapHead = 0;
+                snapCount = 0;
+                lastCheckedStep = -1;
+                behaviorState = 'CHAOS';
+                highwayDetectedStep = null;
+
+                cellSize = computeComfortableCellSize();
+                if (followAnt) {
+                    cameraX = 0;
+                    cameraY = 0;
+                }
+
+                recordAndCheckBehavior();
+                updateStatusBadge();
+                updateUI();
+                draw();
+            } catch (err) {
+                infoBanner.textContent = `リセットエラー: ${err.message}`;
+            }
+        }
+
+        /**
+         * 速度スライダーの更新
+         */
+        function updateSpeed() {
+            const val = parseInt(speedRange.value, 10);
+            stepsPerFrame = Math.max(1, Math.round(Math.pow(val / 100, 3.4) * 5000000));
+            speedLabel.textContent = stepsPerFrame >= 1000000
+                ? `${(stepsPerFrame / 1000000).toFixed(1)}M/f`
+                : `${stepsPerFrame.toLocaleString()}/f`;
+        }
+
+        /**
+         * スタート/一時停止ボタンの表示を更新
+         */
+        function updateToggleButton() {
+            if (isRunning) {
+                btnToggle.textContent = '⏸ 一時停止';
+                btnToggle.className = 'px-3 py-1.5 rounded-lg font-semibold bg-amber-600 hover:bg-amber-500 active:scale-95 text-white transition';
+            } else {
+                btnToggle.textContent = '▶ スタート';
+                btnToggle.className = 'px-3 py-1.5 rounded-lg font-semibold bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white transition';
+            }
+        }
+
+        /**
+         * キャンバスサイズを親要素に合わせて調整
+         */
+        function resizeCanvas() {
+            const rect = canvas.parentElement.getBoundingClientRect();
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+            canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            draw();
+        }
+
+        /**
+         * 盤面・初期黒マス・軌跡・アリを描画
+         */
+        function draw() {
+            const width = canvas.clientWidth || canvas.width;
+            const height = canvas.clientHeight || canvas.height;
+            const centerX = width / 2;
+            const centerY = height / 2;
+
+            // 背景
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(0, 0, width, height);
+
+            const minX = Math.floor(cameraX - centerX / cellSize) - 1;
+            const maxX = Math.ceil(cameraX + centerX / cellSize) + 1;
+            const minY = Math.floor(cameraY - centerY / cellSize) - 1;
+            const maxY = Math.ceil(cameraY + centerY / cellSize) + 1;
+
+            // 白マス（盤面背景）の描画
+            if (cellSize >= 2) {
+                const startScreenX = centerX + (minX - cameraX) * cellSize;
+                const startScreenY = centerY + (minY - cameraY) * cellSize;
+                const boardW = (maxX - minX + 1) * cellSize;
+                const boardH = (maxY - minY + 1) * cellSize;
+                ctx.fillStyle = '#f8fafc';
+                ctx.fillRect(startScreenX, startScreenY, boardW, boardH);
+            } else {
+                const startScreenX = centerX + (minX - cameraX) * cellSize;
+                const startScreenY = centerY + (minY - cameraY) * cellSize;
+                const boardW = (maxX - minX + 1) * cellSize;
+                const boardH = (maxY - minY + 1) * cellSize;
+                ctx.fillStyle = '#cbd5e1';
+                ctx.fillRect(startScreenX, startScreenY, boardW, boardH);
+            }
+
+            // 現在の黒マス状態（チャンク内）を描画
+            const minCx = minX >> CHUNK_SHIFT;
+            const maxCx = maxX >> CHUNK_SHIFT;
+            const minCy = minY >> CHUNK_SHIFT;
+            const maxCy = maxY >> CHUNK_SHIFT;
+
+            ctx.fillStyle = '#1e293b';
+            const gap = cellSize > 5 ? 0.6 : 0;
+            const drawSize = Math.max(1.2, cellSize - gap);
+            const chunkPixelSize = CHUNK_SIZE * cellSize;
+            const stepLy = cellSize < 2 ? 2 : 1;
+            const stepLx = cellSize < 2 ? 2 : 1;
+
+            for (let cy = minCy; cy <= maxCy; cy++) {
+                for (let cx = minCx; cx <= maxCx; cx++) {
+                    const data = chunks.get(makeChunkKey(cx, cy));
+                    if (!data) continue;
+                    const baseX = cx << CHUNK_SHIFT;
+                    const baseY = cy << CHUNK_SHIFT;
+
+                    // ズームアウト時はチャンク単位でまとめて描画して超高速化
+                    if (cellSize < 1.8) {
+                        const csx = centerX + (baseX - cameraX) * cellSize;
+                        const csy = centerY + (baseY - cameraY) * cellSize;
+                        ctx.fillRect(csx, csy, Math.max(1.5, chunkPixelSize), Math.max(1.5, chunkPixelSize));
+                        continue;
+                    }
+
+                    for (let ly = 0; ly < CHUNK_SIZE; ly += stepLy) {
+                        const wy = baseY + ly;
+                        if (wy < minY || wy > maxY) continue;
+                        const screenY = centerY + (wy - cameraY) * cellSize;
+                        const rowOffset = ly << CHUNK_SHIFT;
+
+                        for (let lx = 0; lx < CHUNK_SIZE; lx += stepLx) {
+                            if (data[rowOffset + lx] === 1) {
+                                const wx = baseX + lx;
+                                if (wx < minX || wx > maxX) continue;
+                                const screenX = centerX + (wx - cameraX) * cellSize;
+                                ctx.fillRect(screenX, screenY, drawSize, drawSize);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 基準 50x50 領域の目安枠を薄く表示
+            ctx.save();
+            const guideX = centerX + (-25 - cameraX) * cellSize;
+            const guideY = centerY + (-25 - cameraY) * cellSize;
+            const guideSpan = 50 * cellSize;
+            ctx.strokeStyle = 'rgba(14, 165, 233, 0.35)';
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.strokeRect(guideX, guideY, guideSpan, guideSpan);
+            ctx.restore();
+
+            // ズームが適度なとき、初期配置の基準マーカーを薄く表示
+            if (cellSize >= 2 && patternMode === 'center_nxn' && centerCoordsList.length <= 400) {
+                ctx.strokeStyle = 'rgba(249, 115, 22, 0.35)';
+                ctx.lineWidth = 1;
+                for (const wy of centerCoordsList) {
+                    if (wy < minY || wy > maxY) continue;
+                    const sy = centerY + (wy - cameraY) * cellSize;
+                    for (const wx of centerCoordsList) {
+                        if (wx < minX || wx > maxX) continue;
+                        const sx = centerX + (wx - cameraX) * cellSize;
+                        ctx.strokeRect(sx, sy, Math.max(1, cellSize), Math.max(1, cellSize));
+                    }
+                }
+            }
+
+            // 細かいグリッド線（拡大時のみ）
+            if (cellSize >= 10) {
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                for (let x = minX; x <= maxX + 1; x++) {
+                    const sx = Math.round(centerX + (x - cameraX) * cellSize) + 0.5;
+                    ctx.moveTo(sx, centerY + (minY - cameraY) * cellSize);
+                    ctx.lineTo(sx, centerY + (maxY + 1 - cameraY) * cellSize);
+                }
+                for (let y = minY; y <= maxY + 1; y++) {
+                    const sy = Math.round(centerY + (y - cameraY) * cellSize) + 0.5;
+                    ctx.moveTo(centerX + (minX - cameraX) * cellSize, sy);
+                    ctx.lineTo(centerX + (maxX + 1 - cameraX) * cellSize, sy);
+                }
+                ctx.stroke();
+            }
+
+            // アリの移動軌跡（赤い線）
+            if (trailCount >= 2) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.8)';
+                ctx.lineWidth = Math.max(1.5, Math.min(3, cellSize * 0.22));
+                ctx.beginPath();
+                const startIdx = trailCount < 2048 ? 0 : trailHead;
+                for (let i = 0; i < trailCount; i++) {
+                    const idx = (startIdx + i) & TRAIL_MASK;
+                    const tx = centerX + (trailX[idx] - cameraX + 0.5) * cellSize;
+                    const ty = centerY + (trailY[idx] - cameraY + 0.5) * cellSize;
+                    if (i === 0) ctx.moveTo(tx, ty);
+                    else ctx.lineTo(tx, ty);
+                }
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            // アリ本体の描画（オレンジの三角矢印）
+            const antScreenX = centerX + (antX - cameraX + 0.5) * cellSize;
+            const antScreenY = centerY + (antY - cameraY + 0.5) * cellSize;
+            const antSize = Math.max(8, Math.min(20, cellSize * 0.9));
+
+            ctx.save();
+            ctx.translate(antScreenX, antScreenY);
+            ctx.rotate((antDir * Math.PI) / 2);
+            ctx.fillStyle = '#f97316';
+            ctx.beginPath();
+            ctx.moveTo(0, -antSize * 0.65);
+            ctx.lineTo(antSize * 0.5, antSize * 0.55);
+            ctx.lineTo(0, antSize * 0.25);
+            ctx.lineTo(-antSize * 0.5, antSize * 0.55);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.restore();
+
+            // キャンバス左上に現在の条件とステップ数をオーバーレイ表示
+            ctx.save();
+            const hudText = patternMode === 'center_nxn'
+                ? `中央基準 ${centerGridN}×${centerGridN} (${centerGridN * centerGridN}個) | ステップ: ${steps.toLocaleString()}`
+                : `配置: ${patternSelect.options[patternSelect.selectedIndex].text} | ステップ: ${steps.toLocaleString()}`;
+            ctx.font = '600 12px "Inter", monospace';
+            const textWidth = ctx.measureText(hudText).width;
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+            ctx.fillRect(12, 12, textWidth + 24, 28);
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(12, 12, textWidth + 24, 28);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillText(hudText, 24, 30);
+            ctx.restore();
+        }
+
+        /**
+         * メインアニメーションループ（フレーム時間予算を使った滑らかな分割実行）
+         */
+        function loop() {
+            try {
+                let didStep = false;
+                if (runUntilTarget !== null) {
+                    const remaining = runUntilTarget - steps;
+                    if (remaining <= 0) {
+                        runUntilTarget = null;
+                        isRunning = false;
+                        updateToggleButton();
+                    } else {
+                        runTimeSlicedSteps(remaining, 14);
+                        didStep = true;
+                    }
+                    updateUI();
+                } else if (queuedSteps > 0) {
+                    const done = runTimeSlicedSteps(queuedSteps, 14);
+                    queuedSteps = Math.max(0, queuedSteps - done);
+                    didStep = true;
+                    updateUI();
+                } else if (isRunning) {
+                    if (stepsPerFrame >= 5000) {
+                        runTimeSlicedSteps(stepsPerFrame, 15);
+                    } else {
+                        advanceSteps(stepsPerFrame, true, stepsPerFrame >= 2000 ? 8 : 1);
+                    }
+                    didStep = true;
+                    updateUI();
+                }
+
+                if (didStep || !isRunning) {
+                    draw();
+                }
+            } catch (err) {
+                isRunning = false;
+                runUntilTarget = null;
+                queuedSteps = 0;
+                updateToggleButton();
+                infoBanner.textContent = `実行エラー: ${err.message}`;
+            }
+
+            requestAnimationFrame(loop);
+        }
+
+        // イベントリスナー登録
+        btnToggle.addEventListener('click', () => {
+            if (runUntilTarget !== null) {
+                runUntilTarget = null;
+                isRunning = false;
+            } else {
+                isRunning = !isRunning;
+            }
+            updateToggleButton();
+            updateUI();
+        });
+
+        btnStep1.addEventListener('click', () => {
+            isRunning = false;
+            runUntilTarget = null;
+            updateToggleButton();
+            advanceSteps(1, true);
+            recordAndCheckBehavior();
+            updateUI();
+            draw();
+        });
+
+        btnJump1M.addEventListener('click', () => {
+            queuedSteps += 1000000;
+            updateUI();
+        });
+
+        btnJump10M.addEventListener('click', () => {
+            queuedSteps += 10000000;
+            updateUI();
+        });
+
+        btnJump1B.addEventListener('click', () => {
+            queuedSteps += 1000000000;
+            updateUI();
+        });
+
+        btnRun100M.addEventListener('click', () => {
+            followAnt = true;
+            btnFollow.textContent = '🎯 アリ追従: ON';
+            btnFollow.className = 'px-2.5 py-1.5 rounded-lg font-medium bg-sky-600 hover:bg-sky-500 text-white transition';
+            const target = Math.max(steps + 100000000, 100000000);
+            runUntilTarget = target;
+            isRunning = true;
+            updateToggleButton();
+            updateUI();
+        });
+
+        btnReset.addEventListener('click', () => {
+            isRunning = false;
+            updateToggleButton();
+            resetSimulation();
+        });
+
+        patternSelect.addEventListener('change', () => {
+            patternMode = patternSelect.value;
+            isRunning = false;
+            updateToggleButton();
+            resetSimulation();
+        });
+
+        centerNInput.addEventListener('change', () => {
+            syncCenterGridN();
+            if (patternMode === 'center_nxn') {
+                isRunning = false;
+                updateToggleButton();
+                resetSimulation();
+            }
+        });
+
+        centerNInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                syncCenterGridN();
+                if (patternMode === 'center_nxn') {
+                    isRunning = false;
+                    updateToggleButton();
+                    resetSimulation();
+                }
+            }
+        });
+
+        speedRange.addEventListener('input', updateSpeed);
+
+        btnFollow.addEventListener('click', () => {
+            followAnt = !followAnt;
+            if (followAnt) {
+                btnFollow.textContent = '🎯 アリ追従: ON';
+                btnFollow.className = 'px-2.5 py-1.5 rounded-lg font-medium bg-sky-600 hover:bg-sky-500 text-white transition';
+                cameraX = antX;
+                cameraY = antY;
+                draw();
+            } else {
+                btnFollow.textContent = '🎯 アリ追従: OFF';
+                btnFollow.className = 'px-2.5 py-1.5 rounded-lg font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition';
+            }
+        });
+
+        // マウス・タッチパン操作
+        canvas.addEventListener('mousedown', (e) => {
+            isDragging = true;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
+            dragStartCamX = cameraX;
+            dragStartCamY = cameraY;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            const dx = (e.clientX - dragStartX) / cellSize;
+            const dy = (e.clientY - dragStartY) / cellSize;
+            cameraX = dragStartCamX - dx;
+            cameraY = dragStartCamY - dy;
+            if (followAnt && (Math.abs(e.clientX - dragStartX) > 4 || Math.abs(e.clientY - dragStartY) > 4)) {
+                followAnt = false;
+                btnFollow.textContent = '🎯 アリ追従: OFF';
+                btnFollow.className = 'px-2.5 py-1.5 rounded-lg font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition';
+            }
+            draw();
+        });
+
+        window.addEventListener('mouseup', () => {
+            isDragging = false;
+        });
+
+        // ホイールズーム
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+            cellSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize * factor));
+            draw();
+        }, { passive: false });
+
+        // タッチ操作（1本指パン、2本指ピンチズーム）
+        canvas.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) {
+                isDragging = true;
+                lastPinchDist = null;
+                dragStartX = e.touches[0].clientX;
+                dragStartY = e.touches[0].clientY;
+                dragStartCamX = cameraX;
+                dragStartCamY = cameraY;
+            } else if (e.touches.length === 2) {
+                isDragging = false;
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                lastPinchDist = Math.hypot(dx, dy);
+            }
+        }, { passive: true });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (e.touches.length === 1 && isDragging) {
+                const dx = (e.touches[0].clientX - dragStartX) / cellSize;
+                const dy = (e.touches[0].clientY - dragStartY) / cellSize;
+                cameraX = dragStartCamX - dx;
+                cameraY = dragStartCamY - dy;
+                followAnt = false;
+                btnFollow.textContent = '🎯 アリ追従: OFF';
+                btnFollow.className = 'px-2.5 py-1.5 rounded-lg font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition';
+                draw();
+            } else if (e.touches.length === 2) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                const dist = Math.hypot(dx, dy);
+                if (lastPinchDist && dist > 0) {
+                    const factor = dist / lastPinchDist;
+                    cellSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize * factor));
+                    draw();
+                }
+                lastPinchDist = dist;
+            }
+        }, { passive: true });
+
+        canvas.addEventListener('touchend', () => {
+            isDragging = false;
+            lastPinchDist = null;
+        });
+
+        window.addEventListener('resize', resizeCanvas);
+
+        // 初期化と開始
+        window.onload = function () {
+            syncCenterGridN();
+            updateSpeed();
+            updateToggleButton();
+            resizeCanvas();
+            resetSimulation();
+            requestAnimationFrame(loop);
+        };
+    </script>
+</body>
+</html>
